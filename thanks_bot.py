@@ -1,39 +1,34 @@
-"""Message every buyer who bought a SIGN, once, and ask what else they hunt for.
+"""Message every buyer who bought a SIGN, once: thank them, show them 5 similar
+signs we already have listed, and hand them a private coupon.
 
-WHY GetOrders AND NOT A LISTING WATCHER
-    Ray's requirement 2026-09-17: fire "whether it be through Buy It Now,
-    Auction or Offers or any other means". Every one of those paths ends in an
-    Order - a BIN, a won auction and an accepted Best Offer are identical at
-    the Order level - so polling GetOrders catches all of them with no
-    per-path special casing. Watching listings or Best Offers instead would
-    need three code paths and would still miss a fourth.
+WHAT CHANGED 2026-12-17 (Ray's direction)
+    The old note asked buyers to reply with what they hunt for. Ray wants the
+    McDonald's move instead: show them what is already on the shelf, because
+    they probably never saw it, and give them a reason to buy now.
 
-WHY THEME AND NOT BRAND
-    Ray's first instinct was "we have more of this BRAND". His own 90 days of
-    orders say otherwise. The repeat buyers cluster by SUBJECT:
-      - one bought 6 pin-up signs across Ford, Cadillac, Playboy and two
-        unbranded ones - five different brands, one subject
-      - one bought Jackie Robinson, Ted Williams and Mickey Mantle in three
-        separate orders - three different teams, one subject
-      - one bought the same 1956 Ford Marilyn design twice, nine days apart
-    So the message names the theme, not the marque.
+WHY 5 PICKS
+    eBay lets a member message carry at most 5 attached photos, so 5 is the
+    most we can show with a picture each. It also fits well inside the
+    2,000-character message limit with a link per sign, and a short list
+    converts better than a long one - a buyer picks from 5, but skims past 15.
 
-SIGNS ONLY
-    The store also sells PS3/PS4/DS game lots. A buyer is messaged only when
-    the item's category is a sign category AND the title looks like a sign.
-    Both must pass. A missed message costs nothing; a "more signs like this?"
-    note to someone who bought a games lot looks careless.
+HOW PICKS ARE CHOSEN
+    Repeat buyers cluster by SUBJECT, not brand (one bought 6 pin-ups across
+    5 brands; one bought 3 ballplayers on 3 teams). So a pick scores first on
+    sharing the order's theme, then on shared distinctive words in the title
+    (MARILYN, SMOKEY, TEXACO, YOSEMITE...). Never the sign they just bought,
+    never an identical-title duplicate of it, never an auction, and at most 2
+    colour variants of the same design so the list is not 5 copies of one sign.
 
-NEVER TWICE
-    Orders already messaged are recorded in thanked.json, and a buyer is not
-    messaged again for 30 days no matter how many orders they place. The
-    six-signs-in-two-orders buyer should get one note, not two.
+THE OFFER
+    DYNAMITEVIP: private coupon (not shown on listings), $10 off an order of
+    $125+, one use per buyer, runs to Dec 31 2027. Plus the bundle discount
+    that already runs store-wide (10% off 2 signs, 15% off 3).
 
-STAYS ON EBAY
-    The copy asks them to reply on eBay and offers to LIST the item. It never
-    names a website, an email or a phone number. eBay's policy on offering to
-    buy or sell outside eBay treats contact details obtained from a
-    transaction as off limits, and the penalty is account suspension.
+SIGNS ONLY / NEVER TWICE / STAYS ON EBAY
+    Unchanged: buyers of game lots are skipped, thanked.json stops duplicate
+    messages (30-day cooldown per buyer), and the copy only ever links to
+    ebay.com - no website, email or phone number.
 
 Run with no args for a dry run (prints exactly what would be sent).
 Run with --apply to actually send.
@@ -65,11 +60,19 @@ ebay = _Ebay()
 
 STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "thanked.json")
 LOOKBACK_DAYS = 7          # orders newer than this are considered.
-                           # Wider than the twice-daily cadence needs, so a
-                           # missed run does not lose a buyer permanently -
                            # thanked.json is what prevents duplicates, not
                            # this window.
 BUYER_COOLDOWN_DAYS = 30
+STORE = "dynamitedealshop"
+COUPON_CODE = "DYNAMITEVIP"
+COUPON_LINE = (f"Your thank-you coupon: enter code {COUPON_CODE} at checkout for "
+               "$10 off your next sign. Good for one use through Dec 31, 2027.")
+BUNDLE_LINE = ("Grabbing more than one? The bundle discount comes off on its own "
+               "at checkout - 10% off 2 signs, 15% off 3.")
+PICKS = 5                  # eBay caps a member message at 5 photos
+MAX_PER_DESIGN = 2         # colour variants of one design allowed in a list
+BODY_LIMIT = 2000
+
 SIGN_CATEGORIES = {
     "35684",    # Gas & Oil > Merch & Memorabilia > Signs
     "10806",    # Signs > Original > 1930-69
@@ -81,83 +84,205 @@ SIGN_CATEGORIES = {
     "183454",
 }
 SIGN_WORDS = re.compile(r"\b(sign|porcelain|pump plate|plate)\b", re.I)
+NOT_SIGN = re.compile(r"\b(ps[1-5]|playstation|nintendo|xbox|wii|game lot|comic|"
+                      r"trading card|pokemon card)\b", re.I)
 
 # Most specific first: "TEXACO MARINE MOTOR OIL POPEYE" is a Popeye sign to a
 # collector, not a marine sign, so CARTOON has to be tested before MARINE.
+# Third field: the store-search keywords behind the "see them all" link
+# (eBay reads "(a,b)" as a OR b).
 THEMES = [
     ("pin-up and cheesecake signs",
-     r"pin.?up|marilyn|monroe|playboy|bettie|betty page|burlesque|cheesecake"),
+     r"pin.?up|marilyn|monroe|playboy|bettie|betty page|burlesque|cheesecake",
+     "(marilyn,pinup,pin up)"),
     ("cartoon character signs",
      r"mickey(?!\s+mantle)|minnie|disney|popeye|donald duck|betty boop|koko|snoopy|gumby|"
-     r"felix|olive oyl|clown"),
+     r"felix|olive oyl|clown|peanuts|charlie brown|batman",
+     ""),
     ("racing and NASCAR signs",
-     r"nascar|stock car|speedway|daytona|talladega|darlington|racing|grand national"),
+     r"nascar|stock car|speedway|daytona|talladega|darlington|racing|grand national",
+     "(nascar,racing,speedway)"),
     ("vintage baseball and sports signs",
      r"baseball|ballpark|yankees\b|dodger|red ?sox|redlegs|\breds\b|cardinals|"
      r"braves|\bcubs\b|tigers|pirates|phillies|orioles|\bmets\b|\bgiants\b|"
      r"indians|senators|athletics|white sox|brewers|negro league|"
-     r"mantle|maris|ted williams|jackie robinson|babe ruth|dimaggio|musial|"
+     r"mantle|maris|ted williams|jackie robinson|babe ruth|dimaggio|musial|gehrig|"
      r"hall of fame|world series|cooperstown|quaker bread|"
-     r"football|\bnfl\b|\bmlb\b|\bnba\b|basketball|hockey|\bnhl\b"),
+     r"football|\bnfl\b|\bmlb\b|\bnba\b|basketball|hockey|\bnhl\b",
+     "(baseball,yankees,sox,dodgers,football)"),
     ("motorcycle and biker signs",
      r"harley|davidson|motorcycle|biker|david mann|easyrider|indian motocycle|"
-     r"indian motorcycle|knucklehead|panhead"),
+     r"indian motorcycle|knucklehead|panhead",
+     "(biker,david mann,motorcycle)"),
     ("national park and outdoors signs",
      r"national park|state park|provincial park|forest service|park service|"
      r"ranger|yellowstone|yosemite|glacier national|grand canyon|wildlife|"
-     r"fish.{0,3}wildlife|smokey"),
+     r"fish.{0,3}wildlife|smokey|bigfoot|pacific crest|joshua tree|redwood",
+     "(smokey,park,bigfoot)"),
     ("hunting and fishing signs",
      r"hunt|fishing|winchester|remington|\bduck\b|bait|tackle|sportsman|"
-     r"shotgun|outdoorsman|trout|angler"),
+     r"shotgun|outdoorsman|trout|angler|colt|ruger|marlin|firearms|revolver",
+     "(hunting,fishing,winchester,colt,ruger,marlin)"),
     ("aviation signs",
-     r"aviation|aircraft|airplane|flying tiger|p-?40|pilot|airway|aero|airline"),
+     r"aviation|aircraft|airplane|flying tiger|p-?40|pilot|airway|aero|airline",
+     "(aviation,aircraft,airline)"),
     ("marine and boating signs",
-     r"marine|outboard|nautical|\byacht\b|boating|mail port|ship.?s wheel"),
+     r"marine|outboard|nautical|\byacht\b|boating|mail port|ship.?s wheel",
+     "(marine,outboard,boat)"),
     ("soda and beverage signs",
      r"orange crush|coca.?cola|\bcoke\b|pepsi|\bsoda\b|root beer|7.?up|"
-     r"dr pepper|nehi|moxie"),
+     r"dr pepper|nehi|moxie",
+     "(coca cola,pepsi,soda)"),
     ("farm and tractor signs",
      r"john deere|farmall|tractor|allis.?chalmers|international harvester|"
-     r"massey|agricultur"),
+     r"massey|agricultur|farmers",
+     "(tractor,farm,john deere)"),
     ("knife and blade advertising signs",
-     r"case xx|\bknives\b|\bknife\b|cutlery|\bblade\b"),
+     r"case xx|\bknives\b|\bknife\b|cutlery|\bblade\b",
+     "(knife,knives,case xx)"),
     ("vintage gas and oil signs",
      r"texaco|sinclair|mobil|shell|gulf|esso|standard oil|sunoco|conoco|phillips|"
-     r"gasoline|motor oil|pump plate|filling station|service station|petroleum"),
+     r"gasoline|motor oil|pump plate|filling station|service station|petroleum|"
+     r"\bgas\b|\boil\b",
+     "(texaco,gasoline,motor oil,pump plate)"),
 ]
-THEMES = [(label, re.compile(rx, re.I)) for label, rx in THEMES]
+THEMES = [(label, re.compile(rx, re.I), kw) for label, rx, kw in THEMES]
 GENERIC = "12-inch porcelain signs"
+
+STOP = set("""VINTAGE PORCELAIN SIGN SIGNS ENAMEL METAL MAN CAVE GARAGE DECOR WALL
+THE AND OF A AN FOR WITH IN ON TO AT BY 12 8 12" 8" INCH STATION GAS OIL PUMP PLATE
+ADVERTISING AD OLD ANTIQUE RARE ORIGINAL LOT SHOP STORE DEALER SERVICE""".split())
+COLOURS = set("""RED BLUE GREEN YELLOW ORANGE PINK PURPLE BLACK WHITE BROWN NAVY
+TANGERINE CHARCOAL GRAY GREY TEAL GOLD SILVER CREAM IVORY MAROON TAN AQUA LIME""".split())
 
 
 def theme_for(title):
-    for label, rx in THEMES:
+    for label, rx, _ in THEMES:
         if rx.search(title):
             return label
     return GENERIC
 
 
-def body_for(title, theme):
-    short = re.sub(r"\s+", " ", title).strip()
-    if len(short) > 64:
-        short = short[:61].rstrip() + "..."
-    generic = (theme == GENERIC)
-    line2 = ("We keep a lot more than what is listed - only a fraction of what we "
-             "have is actually up on eBay at any one time."
-             if generic else
-             f"We have a good many more {theme} where that one came from, and "
-             "most of them are not listed yet.")
-    return (
-        f"Hi, and thank you for the order - the {short} is packed and going out "
-        "within one business day.\n\n"
-        f"{line2}\n\n"
-        "If there is a particular design, brand or subject you are hunting for, "
-        "just reply to this message and tell us. We will go through the shelves "
-        "and get it listed for you on eBay, and we will send you the link so you "
-        "get first look before it goes out to everyone else. No obligation at all "
-        "either way.\n\n"
-        "Thanks again,\nDynamite Deal Shop"
-    )
+def theme_kw(theme):
+    for label, _, kw in THEMES:
+        if label == theme:
+            return kw
+    return ""
 
+
+def words(title):
+    w = re.findall(r"[A-Z0-9][A-Z0-9'&-]*", title.upper())
+    return {x.strip("'") for x in w
+            if x not in STOP and x not in COLOURS and not re.fullmatch(r"(18|19|20)\d\d", x)
+            and len(x) > 1}
+
+
+def design_key(title):
+    """Same design in another colour -> same key."""
+    t = re.sub(r"[^A-Z0-9 ]", " ", title.upper())
+    return " ".join(x for x in t.split() if x not in COLOURS)
+
+
+# ---------------------------------------------------------------- inventory
+
+def active_signs():
+    """Every live fixed-price sign: id, title, price, photo."""
+    out, page = [], 1
+    while True:
+        ack, res, _ = ebay.trading(
+            "GetMyeBaySelling",
+            "<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200"
+            f"</EntriesPerPage><PageNumber>{page}</PageNumber></Pagination></ActiveList>"
+            "<DetailLevel>ReturnAll</DetailLevel>", timeout=150)
+        if ack not in ("Success", "Warning"):
+            print(f"GetMyeBaySelling {ack}", flush=True)
+            break
+        block = re.search(r"<ActiveList>(.*)</ActiveList>", res, re.S)
+        block = block.group(1) if block else ""
+        for it in re.findall(r"<Item>(.*?)</Item>", block, re.S):
+            g = lambda t: (lambda m: html.unescape(m.group(1)) if m else "")(
+                re.search(rf"<{t}[^>]*>(.*?)</{t}>", it, re.S))
+            if g("ListingType") == "Chinese":
+                continue
+            title = g("Title")
+            if not SIGN_WORDS.search(title) or NOT_SIGN.search(title):
+                continue
+            pic = g("GalleryURL")
+            pic = re.sub(r"s-l\d+\.", "s-l500.", pic) if pic else ""
+            try:
+                price = float(g("CurrentPrice") or 0)
+            except ValueError:
+                price = 0.0
+            out.append({"id": g("ItemID"), "title": re.sub(r"\s+", " ", title).strip(),
+                        "price": price, "pic": pic})
+        tot = int((re.search(r"<TotalNumberOfPages>(\d+)", block) or ["", "1"])[1])
+        if page >= tot:
+            break
+        page += 1
+    return out
+
+
+def picks_for(bought, inventory, n=PICKS):
+    """bought: [(item_id, title)] from the order."""
+    bought_ids = {i for i, _ in bought}
+    bought_titles = {re.sub(r"\s+", " ", t).strip().upper() for _, t in bought}
+    theme = theme_for(" ".join(t for _, t in bought))
+    want = set().union(*(words(t) for _, t in bought)) if bought else set()
+    scored = []
+    for it in inventory:
+        if it["id"] in bought_ids or it["title"].upper() in bought_titles:
+            continue
+        s = 10 if (theme != GENERIC and theme_for(it["title"]) == theme) else 0
+        s += 3 * len(want & words(it["title"]))
+        if s == 0:
+            continue
+        scored.append((s, int(it["id"]), it))   # newer listing wins a tie
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    out, per = [], {}
+    for _, _, it in scored:
+        k = design_key(it["title"])
+        if per.get(k, 0) >= MAX_PER_DESIGN:
+            continue
+        per[k] = per.get(k, 0) + 1
+        out.append(it)
+        if len(out) == n:
+            break
+    return theme, out
+
+
+# ---------------------------------------------------------------- message
+
+def short_title(title, n=64):
+    t = re.sub(r"\s+", " ", title).strip()
+    return t if len(t) <= n else t[:n - 3].rstrip() + "..."
+
+
+def body_for(title, theme, picks):
+    kw = theme_kw(theme)
+    see_all = (f"https://www.ebay.com/sch/i.html?_ssn={STORE}&_nkw={kw.replace(' ', '+')}"
+               if kw else f"https://www.ebay.com/str/{STORE}")
+    lines = [
+        f"Thank you for your order! Your {short_title(title)} ships within one "
+        "business day.",
+        "",
+    ]
+    if picks:
+        lines += [f"Since you picked that one, here are {len(picks)} more from our "
+                  "shelves you may not have spotted (photos attached, same order):", ""]
+        for n, p in enumerate(picks, 1):
+            price = f" - ${p['price']:.2f}" if p["price"] else ""
+            lines += [f"{n}. {short_title(p['title'], 70)}{price}",
+                      f"https://www.ebay.com/itm/{p['id']}", ""]
+    lines += [COUPON_LINE, "", BUNDLE_LINE, "",
+              f"See all of our {theme if theme != GENERIC else 'signs'}:", see_all, "",
+              "Thanks again,", "Dynamite Deal Shop"]
+    text = "\n".join(lines)
+    if len(text) > BODY_LIMIT and len(picks) > 1:
+        return body_for(title, theme, picks[:-1])
+    return text
+
+
+# ---------------------------------------------------------------- orders
 
 def load_state():
     if os.path.exists(STATE):
@@ -215,15 +340,29 @@ def is_sign(item_id, title):
     return _CAT[item_id] in SIGN_CATEGORIES
 
 
-def send(item_id, buyer, text):
-    return ebay.trading(
-        "AddMemberMessageAAQToPartner",
-        f"<ItemID>{item_id}</ItemID><MemberMessage>"
-        "<Subject>Thank you for your order</Subject>"
-        f"<Body>{ebay.xe(text)}</Body>"
-        f"<RecipientID>{ebay.xe(buyer)}</RecipientID>"
-        "<QuestionType>General</QuestionType>"
-        "<EmailCopyToSender>false</EmailCopyToSender></MemberMessage>", timeout=90)
+def send(item_id, buyer, text, picks):
+    media = "".join(
+        f"<MessageMedia><MediaURL>{ebay.xe(p['pic'])}</MediaURL>"
+        f"<MediaName>{n}</MediaName></MessageMedia>"
+        for n, p in enumerate(picks[:PICKS], 1) if p.get("pic"))
+    def _go(with_media):
+        return ebay.trading(
+            "AddMemberMessageAAQToPartner",
+            f"<ItemID>{item_id}</ItemID><MemberMessage>"
+            "<Subject>Thank you for your order - a few more for you</Subject>"
+            f"<Body>{ebay.xe(text)}</Body>"
+            "<QuestionType>General</QuestionType>"
+            f"<RecipientID>{ebay.xe(buyer)}</RecipientID>"
+            "<EmailCopyToSender>false</EmailCopyToSender>"
+            f"{media if with_media else ''}</MemberMessage>", timeout=90)
+    ack, res, errs = _go(bool(media))
+    if media and any(e[0] == "Error" for e in errs):
+        # Photos are a bonus; the links carry the message. Never lose the
+        # whole note because eBay refused an attachment.
+        print(f"    photos refused ({errs[0][1]}: {errs[0][2][:70]}) - sending text only",
+              flush=True)
+        ack, res, errs = _go(False)
+    return ack, res, errs
 
 
 def run(apply=False):
@@ -232,6 +371,7 @@ def run(apply=False):
     now = dt.datetime.utcnow()
     orders = recent_orders(LOOKBACK_DAYS)
     print(f"orders in the last {LOOKBACK_DAYS} days: {len(orders)}", flush=True)
+    inventory = None
     sent = skipped = 0
     for o in sorted(orders, key=lambda x: x["created"]):
         if o["order"] in seen:
@@ -249,19 +389,24 @@ def run(apply=False):
                   f"({o['items'][0][1][:40] if o['items'] else 'empty'})", flush=True)
             st["orders"].append(o["order"]); skipped += 1
             continue
+        if inventory is None:
+            inventory = active_signs()
+            print(f"live signs to recommend from: {len(inventory)}", flush=True)
         item_id, title = signs[0]
-        theme = theme_for(" ".join(t for _, t in signs))
-        text = body_for(title, theme)
+        theme, picks = picks_for(signs, inventory)
+        text = body_for(title, theme, picks)
+        picks = picks[:text.count("https://www.ebay.com/itm/")]
         if not apply:
             print(f"\n  WOULD SEND to {o['buyer'][:4]}***  order {o['order']}")
-            print(f"  theme: {theme}  ({len(signs)} sign(s) in order)")
+            print(f"  theme: {theme}  ({len(signs)} sign(s) in order, "
+                  f"{len(picks)} picks, {len(text)} chars)")
+            for p in picks:
+                print(f"    photo: {p['pic']}")
             print("  " + text.replace("\n", "\n  "), flush=True)
-            # Mirror the live cooldown so a dry run does not show two messages
-            # to a buyer who would only ever receive one.
             st["buyers"][o["buyer"]] = now.strftime("%Y-%m-%dT%H:%M:%S")
             sent += 1
             continue
-        ack, res, errs = send(item_id, o["buyer"], text)
+        ack, res, errs = send(item_id, o["buyer"], text, picks)
         hard = [e for e in errs if e[0] == "Error"]
         if hard:
             print(f"  FAIL {o['order']} {hard[0][1]}: {hard[0][2][:90]}", flush=True)
@@ -269,7 +414,8 @@ def run(apply=False):
         sent += 1
         st["orders"].append(o["order"])
         st["buyers"][o["buyer"]] = now.strftime("%Y-%m-%dT%H:%M:%S")
-        print(f"  SENT to {o['buyer'][:4]}***  [{theme}]  order {o['order']}", flush=True)
+        print(f"  SENT to {o['buyer'][:4]}***  [{theme}]  {len(picks)} picks  "
+              f"order {o['order']}", flush=True)
         time.sleep(0.6)
     if apply:
         save_state(st)
