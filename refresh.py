@@ -12,22 +12,29 @@ import ebay_client as eb
 
 BATCH = 12          # listings refreshed per run
 WATCH_SKIP = 3      # ending a listing loses its watchers; leave watched ones alone
-FLOOR = 89.00 + 25.00   # list-price floor; buyer sees $89 after the sale
+FLOOR = 149.47 + 25.00  # Ray 2026-12-15: every sale nets >= $100 -> buyer pays >= $149.47
 
 # LIST prices. A store-wide "$25 off" sale event (rule-based, auto-includes
 # new item ids) takes every one of these down to the real selling tier, so
-# the buyer pays $99.47 / $119.47 / $169.47 and sees a strikethrough. If the
+# the buyer pays $149.47 / $169.47 and sees a strikethrough. If the
 # sale event ever lapses, these are $25 too high — renew it, don't edit these.
+# 2026-12-17: this table still held the September tiers ($144.47 / $124.47 list)
+# and every daily refresh was relisting 12 signs BELOW the $100-net floor. A
+# refresh now also never lowers a price: it keeps the old list price when that
+# is higher (Marilyn $244.47, named parks $274.47 ...).
 MARKDOWN = 25.00
 PRICE = {
-    "biker": 99.47 + MARKDOWN,
+    "biker": 149.47 + MARKDOWN,
     "thermo": 169.47 + MARKDOWN,
-    "nascar": 119.47 + MARKDOWN,
-    "gasoil": 119.47 + MARKDOWN,
-    "pinup": 119.47 + MARKDOWN,
-    "soda": 119.47 + MARKDOWN,
-    "other": 119.47 + MARKDOWN,
+    "nascar": 149.47 + MARKDOWN,
+    "gasoil": 149.47 + MARKDOWN,
+    "pinup": 149.47 + MARKDOWN,
+    "soda": 149.47 + MARKDOWN,
+    "other": 149.47 + MARKDOWN,
 }
+# Best Offer: auto-accept anything that still nets $100, auto-decline far below.
+BO_ACCEPT = 148.00
+BO_DECLINE = 135.00
 
 STORE_CATEGORY = {
     "biker": "24502016015",
@@ -192,6 +199,13 @@ def refresh_one(item):
     title, specifics = eb.read_item(item_id)
     if specifics is None:
         return {"id": item_id, "status": "read failed"}
+    # The list price before the relist. While a markdown runs, StartPrice reads
+    # back as the SALE price and the real list price sits in OriginalPrice.
+    _, gx, _ = eb.call("GetItem", f"<ItemID>{eb.xe(item_id)}</ItemID>")
+    try:
+        old_list = float(eb.tag(gx, "OriginalPrice") or eb.tag(gx, "StartPrice") or 0)
+    except ValueError:
+        old_list = 0.0
 
     ack, _, errs = eb.call(
         "EndFixedPriceItem",
@@ -227,12 +241,16 @@ def refresh_one(item):
     merged["Sign Usage"] = USAGE[kind]
     merged["Sign Features"] = FEATURES
 
-    price = max(PRICE[kind], FLOOR)
+    price = max(PRICE[kind], FLOOR, old_list)   # never lower a price
     ack, _, errs = eb.call(
         "ReviseFixedPriceItem",
         f"<Item><ItemID>{new_id}</ItemID>"
         f'<StartPrice currencyID="USD">{price:.2f}</StartPrice>'
         "<BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails>"
+        "<ListingDetails>"
+        f'<BestOfferAutoAcceptPrice currencyID="USD">{BO_ACCEPT:.2f}</BestOfferAutoAcceptPrice>'
+        f'<MinimumBestOfferPrice currencyID="USD">{BO_DECLINE:.2f}</MinimumBestOfferPrice>'
+        "</ListingDetails>"
         f"<Storefront><StoreCategoryID>{STORE_CATEGORY[kind]}</StoreCategoryID></Storefront>"
         + eb.specifics_xml(merged) + "</Item>",
     )
